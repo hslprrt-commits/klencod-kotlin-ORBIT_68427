@@ -9,12 +9,12 @@ import javax.crypto.SecretKeyFactory
 import javax.crypto.spec.PBEKeySpec
 
 data class User(val id: Long, val username: String, val email: String, val bio: String, val displayName: String = username)
-data class Post(val id: Long, val username: String, val body: String, val createdAt: Long)
+data class Post(val id: Long, val username: String, val body: String, val createdAt: Long, val imagePath: String? = null)
 data class Community(val id: Long, val name: String, val description: String, val memberCount: Int, val isMember: Boolean = false)
 data class Friend(val id: Long, val username: String, val displayName: String)
 data class ChatMessage(val id: Long, val senderId: Long, val body: String, val createdAt: Long)
 
-class OrbitDatabase(context: Context) : SQLiteOpenHelper(context, "orbit_core.db", null, 2) {
+class OrbitDatabase(context: Context) : SQLiteOpenHelper(context, "orbit_core.db", null, 3) {
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL("CREATE TABLE users(id INTEGER PRIMARY KEY AUTOINCREMENT, username TEXT NOT NULL UNIQUE COLLATE NOCASE, email TEXT NOT NULL UNIQUE COLLATE NOCASE, salt BLOB NOT NULL, password_hash BLOB NOT NULL, bio TEXT NOT NULL DEFAULT '', display_name TEXT NOT NULL DEFAULT '')")
         createSocialTables(db)
@@ -22,7 +22,7 @@ class OrbitDatabase(context: Context) : SQLiteOpenHelper(context, "orbit_core.db
     }
 
     private fun createSocialTables(db: SQLiteDatabase) {
-        db.execSQL("CREATE TABLE IF NOT EXISTS posts(id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL, body TEXT NOT NULL, created_at INTEGER NOT NULL, FOREIGN KEY(user_id) REFERENCES users(id))")
+        db.execSQL("CREATE TABLE IF NOT EXISTS posts(id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL, body TEXT NOT NULL, image_path TEXT, created_at INTEGER NOT NULL, FOREIGN KEY(user_id) REFERENCES users(id))")
         db.execSQL("CREATE TABLE IF NOT EXISTS communities(id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL UNIQUE, description TEXT NOT NULL, members TEXT NOT NULL DEFAULT '')")
         db.execSQL("CREATE TABLE IF NOT EXISTS community_members(community_id INTEGER NOT NULL, user_id INTEGER NOT NULL, joined_at INTEGER NOT NULL, PRIMARY KEY(community_id,user_id), FOREIGN KEY(community_id) REFERENCES communities(id), FOREIGN KEY(user_id) REFERENCES users(id))")
         db.execSQL("CREATE TABLE IF NOT EXISTS friend_requests(id INTEGER PRIMARY KEY AUTOINCREMENT, from_user INTEGER NOT NULL, to_user INTEGER NOT NULL, status TEXT NOT NULL DEFAULT 'pending', created_at INTEGER NOT NULL, UNIQUE(from_user,to_user))")
@@ -49,6 +49,7 @@ class OrbitDatabase(context: Context) : SQLiteOpenHelper(context, "orbit_core.db
             createSocialTables(db)
             seedCommunities(db)
         }
+        if (oldVersion == 2) db.execSQL("ALTER TABLE posts ADD COLUMN image_path TEXT")
     }
 
     fun register(displayName: String, username: String, email: String, password: String): Result<User> = runCatching {
@@ -139,17 +140,19 @@ class OrbitDatabase(context: Context) : SQLiteOpenHelper(context, "orbit_core.db
         return out
     }
 
-    fun createPost(userId: Long, body: String) {
-        require(body.isNotBlank()) { "اكتب محتوى المنشور أولاً" }
+    fun createPost(userId: Long, body: String, imagePath: String? = null) {
+        require(body.isNotBlank() || !imagePath.isNullOrBlank()) { "اكتب خبراً أو أرفق صورة" }
         require(body.length <= 1000) { "المنشور طويل جداً (الحد 1000 حرف)" }
-        val v = ContentValues().apply { put("user_id", userId); put("body", body.trim()); put("created_at", System.currentTimeMillis()) }
+        val v = ContentValues().apply { put("user_id", userId); put("body", body.trim()); put("image_path", imagePath); put("created_at", System.currentTimeMillis()) }
         writableDatabase.insertOrThrow("posts", null, v)
     }
 
-    fun getPosts(): List<Post> {
+    fun getPosts(userId: Long? = null): List<Post> {
         val result = mutableListOf<Post>()
-        val c = readableDatabase.rawQuery("SELECT posts.id, users.username, posts.body, posts.created_at FROM posts JOIN users ON users.id=posts.user_id ORDER BY posts.created_at DESC", null)
-        c.use { while (it.moveToNext()) result += Post(it.getLong(0), it.getString(1), it.getString(2), it.getLong(3)) }
+        val sql = "SELECT posts.id, users.username, posts.body, posts.created_at, posts.image_path FROM posts JOIN users ON users.id=posts.user_id" + (if (userId == null) "" else " WHERE posts.user_id=?") + " ORDER BY posts.created_at DESC"
+        readableDatabase.rawQuery(sql, if (userId == null) null else arrayOf(userId.toString())).use { c ->
+            while (c.moveToNext()) result += Post(c.getLong(0), c.getString(1), c.getString(2), c.getLong(3), c.getString(4))
+        }
         return result
     }
 

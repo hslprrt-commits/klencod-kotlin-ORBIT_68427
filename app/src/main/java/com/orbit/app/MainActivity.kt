@@ -1,6 +1,11 @@
 package com.orbit.app
 
 import android.os.Bundle
+import android.graphics.BitmapFactory
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
@@ -35,6 +40,7 @@ import com.orbit.app.data.*
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.io.File
 
 private val Bg = Color(0xFF080B12)
 private val Panel = Color(0xFF111827)
@@ -135,22 +141,38 @@ private fun HomeScreen(db: OrbitDatabase, user: User, modifier: Modifier, onPost
     var showComposer by remember { mutableStateOf(false) }
     var body by remember { mutableStateOf("") }
     var message by remember { mutableStateOf("") }
-    val posts = remember { db.getPosts() }
+    var selectedImage by remember { mutableStateOf<String?>(null) }
+    var reload by remember { mutableIntStateOf(0) }
+    val context = LocalContext.current
+    val posts = remember(reload) { db.getPosts() }
+    val imagePicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri: Uri? ->
+        if (uri != null) runCatching {
+            val target = File(context.filesDir, "post_${System.currentTimeMillis()}.img")
+            context.contentResolver.openInputStream(uri).use { input -> requireNotNull(input) { "تعذر فتح الصورة" }.copyTo(target.outputStream()) }
+            selectedImage = target.absolutePath
+        }.onFailure { message = it.message ?: "تعذر اختيار الصورة" }
+    }
     Column(modifier.fillMaxSize()) {
         Header("ORBIT", "مساحتك الرقمية تبدأ من هنا")
         Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) { Text("أهلاً، ${user.username}", fontWeight = FontWeight.Bold, fontSize = 18.sp); Text("شنو جديد اليوم؟", color = Muted, fontSize = 12.sp) }
+            Column(Modifier.weight(1f)) { Text("أهلاً، ${user.displayName}", fontWeight = FontWeight.Bold, fontSize = 18.sp); Text("شنو جديد اليوم؟", color = Muted, fontSize = 12.sp) }
             Button(onClick = { showComposer = true }, colors = ButtonDefaults.buttonColors(containerColor = Blue), shape = RoundedCornerShape(12.dp)) { Icon(Icons.Default.Add, null); Spacer(Modifier.width(4.dp)); Text("منشور") }
         }
         Spacer(Modifier.height(14.dp))
         if (showComposer) {
             Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp), colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(16.dp)) {
                 Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text("منشور جديد", fontWeight = FontWeight.Bold)
-                    OutlinedTextField(body, { body = it }, modifier = Modifier.fillMaxWidth(), placeholder = { Text("شارك فكرة مع مجتمع ORBIT...") }, minLines = 3, maxLines = 5)
+                    Text("خبر أو منشور جديد", fontWeight = FontWeight.Bold)
+                    OutlinedTextField(body, { body = it }, modifier = Modifier.fillMaxWidth(), placeholder = { Text("شارك خبراً أو فكرة...") }, minLines = 3, maxLines = 5)
+                    selectedImage?.let { path ->
+                        val bitmap = remember(path) { BitmapFactory.decodeFile(path)?.asImageBitmap() }
+                        bitmap?.let { Image(it, contentDescription = "الصورة المرفقة", modifier = Modifier.fillMaxWidth().heightIn(max = 220.dp)) }
+                        TextButton(onClick = { File(path).delete(); selectedImage = null }) { Text("إزالة الصورة", color = Color(0xFFFF8585)) }
+                    }
+                    TextButton(onClick = { imagePicker.launch("image/*") }) { Text("＋ إرفاق صورة", color = Blue) }
                     if (message.isNotBlank()) Text(message, color = Color(0xFFFF7474), fontSize = 11.sp)
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Button(onClick = { runCatching { db.createPost(user.id, body); body = ""; message = ""; showComposer = false; onPost() }.onFailure { message = it.message ?: "تعذر نشر المحتوى" } }, colors = ButtonDefaults.buttonColors(containerColor = Blue)) { Text("نشر") }
+                        Button(onClick = { runCatching { db.createPost(user.id, body, selectedImage); body = ""; selectedImage = null; message = ""; showComposer = false; reload++; onPost() }.onFailure { message = it.message ?: "تعذر نشر المحتوى" } }, colors = ButtonDefaults.buttonColors(containerColor = Blue)) { Text("نشر") }
                         TextButton(onClick = { showComposer = false; message = "" }) { Text("إلغاء", color = Muted) }
                     }
                 }
@@ -162,7 +184,7 @@ private fun HomeScreen(db: OrbitDatabase, user: User, modifier: Modifier, onPost
                 Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("✦", color = Blue, fontSize = 42.sp)
                     Text("بداية مجتمعك", fontWeight = FontWeight.Bold, fontSize = 18.sp)
-                    Text("ماكو منشورات لحد الآن. كن أول شخص يشارك فكرة!", color = Muted, fontSize = 12.sp)
+                    Text("ماكو منشورات لحد الآن. شارك أول خبر أو صورة!", color = Muted, fontSize = 12.sp)
                     Button(onClick = { showComposer = true }, colors = ButtonDefaults.buttonColors(containerColor = Blue)) { Text("أنشئ أول منشور") }
                 }
             }
@@ -176,6 +198,7 @@ private fun HomeScreen(db: OrbitDatabase, user: User, modifier: Modifier, onPost
 
 @Composable
 private fun PostCard(post: Post) {
+    val bitmap = remember(post.imagePath) { post.imagePath?.let { BitmapFactory.decodeFile(it)?.asImageBitmap() } }
     Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp), colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(16.dp)) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -183,7 +206,8 @@ private fun PostCard(post: Post) {
                 Spacer(Modifier.width(10.dp))
                 Column { Text(post.username, fontWeight = FontWeight.Bold); Text(SimpleDateFormat("yyyy/MM/dd • HH:mm", Locale.getDefault()).format(Date(post.createdAt)), color = Muted, fontSize = 10.sp) }
             }
-            Text(post.body, color = White, fontSize = 14.sp, lineHeight = 22.sp)
+            if (post.body.isNotBlank()) Text(post.body, color = White, fontSize = 14.sp, lineHeight = 22.sp)
+            bitmap?.let { Image(it, contentDescription = "صورة المنشور", modifier = Modifier.fillMaxWidth().heightIn(max = 320.dp)) }
             Divider(color = Color(0xFF263246))
             Text("ORBIT COMMUNITY", color = Blue, fontSize = 9.sp, letterSpacing = 1.sp, fontWeight = FontWeight.Bold)
         }
@@ -237,29 +261,46 @@ private fun CommunityCard(community: Community, onJoin: (() -> Unit)? = null) {
 private fun ProfileScreen(db: OrbitDatabase, user: User, modifier: Modifier, onLogout: () -> Unit, onSaved: () -> Unit) {
     var showSettings by remember { mutableStateOf(false) }
     var currentUser by remember(user.id) { mutableStateOf(db.getUser(user.id) ?: user) }
-    var status by remember { mutableStateOf("") }
+    var refreshPosts by remember { mutableIntStateOf(0) }
+    val myPosts = remember(user.id, refreshPosts) { db.getPosts(user.id) }
     if (showSettings) {
         SettingsScreen(db = db, user = currentUser, modifier = modifier, onBack = { currentUser = db.getUser(user.id) ?: currentUser; showSettings = false }, onLogout = onLogout, onProfileSaved = { currentUser = it; onSaved() })
         return
     }
-    Column(modifier.fillMaxSize().padding(20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Text("حسابي", color = White, fontSize = 25.sp, fontWeight = FontWeight.ExtraBold)
-                Text("إدارة ملفك الشخصي", color = Muted, fontSize = 12.sp)
+    Column(modifier.fillMaxSize()) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 16.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                TextButton(onClick = { showSettings = true }) { Text("الإعدادات", color = Blue, fontWeight = FontWeight.Bold) }
+                Spacer(Modifier.weight(1f))
+                Column(horizontalAlignment = Alignment.End) {
+                    Text("حسابي", color = White, fontSize = 25.sp, fontWeight = FontWeight.ExtraBold)
+                    Text("ملفك ومنشوراتك", color = Muted, fontSize = 12.sp)
+                }
             }
-            TextButton(onClick = { showSettings = true }) { Text("الإعدادات", color = Blue, fontWeight = FontWeight.Bold) }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.size(68.dp).background(Blue.copy(alpha = .16f), CircleShape), contentAlignment = Alignment.Center) { Text(currentUser.username.take(1).uppercase(), color = Blue, fontSize = 29.sp, fontWeight = FontWeight.Bold) }
+                Spacer(Modifier.width(13.dp))
+                Column {
+                    Text(currentUser.displayName, fontSize = 21.sp, fontWeight = FontWeight.Bold)
+                    Text("@${currentUser.username}", color = Blue, fontSize = 13.sp)
+                    if (currentUser.bio.isNotBlank()) Text(currentUser.bio, color = Muted, fontSize = 12.sp)
+                }
+            }
+            Text("منشوراتي  ·  ${myPosts.size}", color = White, fontWeight = FontWeight.Bold, fontSize = 16.sp)
         }
-        Box(Modifier.size(76.dp).background(Blue.copy(alpha = .16f), CircleShape), contentAlignment = Alignment.Center) {
-            Text(user.username.take(1).uppercase(), color = Blue, fontSize = 32.sp, fontWeight = FontWeight.Bold)
+        if (myPosts.isEmpty()) {
+            Box(Modifier.fillMaxWidth().weight(1f).padding(24.dp), contentAlignment = Alignment.Center) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Icon(Icons.Default.Person, contentDescription = null, tint = Blue, modifier = Modifier.size(42.dp))
+                    Text("ما نشرت أي شيء لحد الآن", color = White, fontWeight = FontWeight.Bold)
+                    Text("لما تنشر خبر أو صورة، راح تظهر هنا.", color = Muted, fontSize = 12.sp)
+                }
+            }
+        } else {
+            LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(bottom = 18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                items(myPosts, key = { it.id }) { PostCard(it) }
+            }
         }
-        Text(currentUser.displayName, fontSize = 22.sp, fontWeight = FontWeight.Bold)
-        Text("@${currentUser.username}", color = Blue, fontSize = 13.sp)
-        if (currentUser.bio.isNotBlank()) Text(currentUser.bio, color = Muted, fontSize = 13.sp)
-        Text("البريد الإلكتروني: خاص بك", color = Muted, fontSize = 12.sp)
-        Divider(color = Color(0xFF263246))
-        OutlinedButton(onClick = { showSettings = true }, modifier = Modifier.fillMaxWidth()) { Text("إعدادات الحساب والخصوصية", color = White) }
-        OutlinedButton(onClick = onLogout, modifier = Modifier.fillMaxWidth()) { Text("تسجيل الخروج", color = Color(0xFFFF8585)) }
     }
 }
 
